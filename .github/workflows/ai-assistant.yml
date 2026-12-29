@@ -1,0 +1,72 @@
+name: AI Assistant via GitHub Models
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  models: read
+
+jobs:
+  reply-with-ai:
+    # Защита от бесконечного цикла: бот не отвечает сам себе
+    if: github.event.comment.user.login != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask GitHub Models and post reply
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - << 'EOF'
+          import os, json, urllib.request
+
+          # Используем бесплатный встроенный эндпоинт GitHub Models
+          api_url = "https://azure.com"
+          # Доступные бесплатные модели: "gpt-4o-mini", "gpt-4o", "Meta-Llama-3.1-8B-Instruct", "DeepSeek-R1"
+          model_name = "gpt-4o-mini"
+
+          if os.environ["EVENT_NAME"] == "issues":
+              prompt = f"Ответь на вопрос из GitHub Issue.\nЗаголовок: {os.environ['ISSUE_TITLE']}\nТекст: {os.environ['ISSUE_BODY']}"
+          else:
+              prompt = f"Контекст задачи: {os.environ['ISSUE_TITLE']}\nНовый комментарий пользователя: {os.environ['COMMENT_BODY']}\nОтветь на комментарий."
+
+          req = urllib.request.Request(
+              api_url,
+              data=json.dumps({
+                  "model": model_name,
+                  "messages": [{"role": "user", "content": prompt}]
+              }).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "User-Agent": "GitHub-Actions-AI-Bot"
+              }
+          )
+
+          with urllib.request.urlopen(req) as resp:
+              result = json.loads(resp.read().decode("utf-8"))
+              reply_text = result["choices"][0]["message"]["content"]
+
+          comment_url = f"https://github.com{os.environ['REPO']}/issues/{os.environ['ISSUE_NUMBER']}/comments"
+          comment_req = urllib.request.Request(
+              comment_url,
+              data=json.dumps({"body": reply_text}).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "User-Agent": "GitHub-Actions-AI-Bot"
+              },
+              method="POST"
+          )
+          urllib.request.urlopen(comment_req)
+          EOF
